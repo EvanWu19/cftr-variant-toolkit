@@ -135,6 +135,31 @@ except Exception as exc:  # noqa: BLE001
 else:
     check("ClinVar history strict=True raises", False, "returned a frame instead")
 
+print("3d. the two long history tables degrade the same way")
+# One row per variant per release. Same no-DEMO rule as the summaries: an invented row
+# would be indistinguishable from a real observation of what a source called a variant.
+for label, loader, need in (
+    ("CFTR2 history (long)", tk.load_cftr2_history_long,
+     {"variant_key", "release_date", "determination"}),
+    ("ClinVar history (long)", tk.load_clinvar_history_long,
+     {"allele_id", "release", "significance_canon", "is_pathogenic"}),
+):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        df = loader()
+    check(f"{label} is empty without the extract", len(df) == 0, f"got {len(df)} rows")
+    check(f"{label} keeps its columns when empty", need <= set(df.columns),
+          f"missing {sorted(need - set(df.columns))}")
+    check(f"{label} warns about the missing extract", len(caught) > 0, "fell back silently")
+    try:
+        loader(strict=True)
+    except FileNotFoundError:
+        check(f"{label} strict=True raises", True)
+    except Exception as exc:  # noqa: BLE001
+        check(f"{label} strict=True raises", False, f"got {type(exc).__name__}: {exc}")
+    else:
+        check(f"{label} strict=True raises", False, "returned a frame instead")
+
 print("4. a locally built extract always wins over the shipped snapshot")
 probe = tk.DATA_DIR / "gnomad_cftr_all.tsv"
 check("shipped copy is used when data/ has no local build",

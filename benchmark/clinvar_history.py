@@ -168,6 +168,41 @@ NOT_PROVIDED = "not provided"
 # notebook makes the same argument about not folding conflicts into a call.
 PATHOGENIC = frozenset({"pathogenic", "likely pathogenic", "pathogenic/likely pathogenic"})
 
+# The benign side, dated the same way, because a hold-out needs negatives. Filtering a
+# benchmark to "rows first labelled after tool X shipped" without this keeps every positive
+# and drops every negative: specificity and AUROC become undefined, while sensitivity still
+# computes and gets read as accuracy.
+#
+# 'conflicting' is excluded from BOTH sides, for the reason the pathogenic side already
+# excludes it and section 4 spells out -- labs disagreeing is not a label, and resolving it
+# here would invent ground truth. 'uncertain significance' and 'not provided' are excluded
+# too: a VUS is the unsolved case a predictor exists to help with, not a benign call.
+BENIGN = frozenset({"benign", "likely benign", "benign/likely benign"})
+
+# One never-marker per dated label rather than a shared "never". A basis column has to say
+# which label it describes; read out of context a bare "never" on two columns is
+# indistinguishable, and pairing the wrong basis with the wrong date is exactly what
+# produces a hold-out with no negatives in it.
+CENSORED = "left_censored"
+OBSERVED = "observed"
+NEVER_PATHOGENIC = "never_pathogenic"
+NEVER_BENIGN = "never_benign"
+
+
+def _first_and_basis(releases_with_label, floor, never_marker: str):
+    """First release carrying a label, and how that value must be read.
+
+    The basis is a separate column rather than a sentinel folded into the date, because
+    the two cases are not interchangeable: a variant already carrying the label at the
+    earliest archived release has a **bound**, not a date, and admitting it to a
+    training-cutoff hold-out would treat "labelled before the archive opens" as "first
+    labelled then". Same safe direction on both sides.
+    """
+    if not releases_with_label:
+        return None, never_marker
+    first = releases_with_label[0]
+    return first, CENSORED if first == floor else OBSERVED
+
 
 def normalise_significance(raw) -> str:
     """Collapse one ClinicalSignificance string to a canonical label.
@@ -444,12 +479,18 @@ def build_history(paths: list[Path], key_by: str = "allele_id") -> dict:
         path = g["is_pathogenic"].tolist()
         canon = g["significance_canon"].tolist()
         seen = g["release"].tolist()
-        first_p = next((r for r, p in zip(seen, path) if p), None)
         i = path.index(True) if any(path) else None
+        first_p, p_basis = _first_and_basis(
+            [r for r, c in zip(seen, canon) if c in PATHOGENIC], floor, NEVER_PATHOGENIC)
+        first_b, b_basis = _first_and_basis(
+            [r for r, c in zip(seen, canon) if c in BENIGN], floor, NEVER_BENIGN)
         summary.append({
             "allele_id": allele,
             "variation_id": to_variation.get(allele, ""),
             "clinvar_first_pathogenic": first_p,
+            "clinvar_pathogenic_date_basis": p_basis,
+            "clinvar_first_benign": first_b,
+            "clinvar_benign_date_basis": b_basis,
             "clinvar_first_seen": seen[0],
             "clinvar_class_changes": sum(1 for a, b in zip(canon, canon[1:]) if a != b),
             # was pathogenic at one release and not at a LATER one (a round trip counts)
