@@ -118,7 +118,14 @@ _RENAMED_FROM = re.compile(r"^(?P<base>.+?)\s*-\s*previously(?: called)? .+$")
 # Read from that file rather than hardcoded -- see build_history.
 CENSORED = "left_censored"
 OBSERVED = "observed"
-NEVER = "never_cf_causing"
+# One never-marker per dated label, deliberately not a shared "never". A basis column has
+# to say which label it describes: read out of context, a bare "never" on two columns is
+# indistinguishable, and silently pairing the wrong basis with the wrong date is exactly
+# the kind of mistake that produces a hold-out with no negatives in it.
+NEVER = "never_cf_causing"                      # cftr2_date_basis -- consumers depend on it
+NEVER_NON_CF = "never_non_cf_causing"           # cftr2_non_cf_date_basis
+
+NON_CF_CAUSING = "non_cf_causing"
 
 # CFTR2's own 2018-08-31 workbook disagrees with itself: its header block says
 # CF-causing 336 / Varying 35, its rows say 335 / 36 (same 400 total). This is an upstream
@@ -422,6 +429,21 @@ def check_vocabulary(releases: list[dict]) -> None:
 # --------------------------------------------------------------------------------------
 # The walk
 # --------------------------------------------------------------------------------------
+def _first_and_basis(dates, floor, never_marker: str):
+    """First release carrying a label, and how that value must be read.
+
+    The basis is a separate column rather than a sentinel folded into the date, because
+    the two cases are not interchangeable: a variant already carrying the label at the
+    censoring floor has a **bound**, not a date, and admitting it to a training-cutoff
+    hold-out would silently treat "known before the archive opens" as "first known then".
+    ``never_marker`` is passed in so each dated label gets its own vocabulary.
+    """
+    if not len(dates):
+        return None, never_marker
+    first = dates.min()
+    return first, CENSORED if first == floor else OBSERVED
+
+
 def build_history(paths: list[Path], key_by: str = "legacy_name") -> dict:
     """Chain the releases into a per-variant determination trajectory.
 
@@ -522,13 +544,14 @@ def build_history(paths: list[Path], key_by: str = "legacy_name") -> dict:
         if len(window) != len(seen):
             resurrected.append(key)
         cf = g.loc[g["determination"] == CF_CAUSING, "release_date"]
-        first_cf = cf.min() if len(cf) else None
-        if first_cf is None:
-            basis = NEVER
-        elif first_cf == floor:
-            basis = CENSORED
-        else:
-            basis = OBSERVED
+        first_cf, basis = _first_and_basis(cf, floor, NEVER)
+        # The BENIGN side, dated the same way and on the same floor rule. Without it a
+        # hold-out filtered to "first labelled after tool X shipped" keeps every positive
+        # and drops every negative, which makes specificity and AUROC undefined while a
+        # sensitivity-only number still computes and reads like accuracy.
+        # "Varying clinical consequence" is NOT a negative and is not folded in here.
+        noncf = g.loc[g["determination"] == NON_CF_CAUSING, "release_date"]
+        first_noncf, noncf_basis = _first_and_basis(noncf, floor, NEVER_NON_CF)
         # "Was CF-causing at some release and not CF-causing at a LATER one." Deliberately
         # not "is not CF-causing now": c.297-3C->T went CF-causing -> no interpretation ->
         # CF-causing, and an end-state test scores that round trip as never having wavered.
@@ -541,6 +564,8 @@ def build_history(paths: list[Path], key_by: str = "legacy_name") -> dict:
             "variant_key": key,
             "cftr2_first_cf_causing": first_cf,
             "cftr2_date_basis": basis,
+            "cftr2_first_non_cf_causing": first_noncf,
+            "cftr2_non_cf_date_basis": noncf_basis,
             "cftr2_first_seen": seen[0],
             "cftr2_class_changes": int((g["determination"] != g["determination"].shift()).sum() - 1),
             "cftr2_ever_withdrawn": withdrawn,

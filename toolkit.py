@@ -120,6 +120,8 @@ def _extract(path: Path) -> Path:
 CFTR2_CSV     = DATA_DIR / "cftr2_cftr.csv"                 # benchmark/01
 CFTR2_HIST_CSV = DATA_DIR / "cftr2_history.csv"              # benchmark/01
 CLINVAR_HIST_CSV = DATA_DIR / "clinvar_history.csv"          # benchmark/00
+CFTR2_HIST_LONG_CSV   = DATA_DIR / "cftr2_history_long.csv"   # benchmark/01
+CLINVAR_HIST_LONG_CSV = DATA_DIR / "clinvar_history_long.csv" # benchmark/00
 EVE_CSV       = DATA_DIR / "eve_cftr_2021-08.csv"            # tools/03
 SPLICEAI_CSV  = DATA_DIR / "spliceai_cftr_2021_v1.3.csv"     # tools/07
 ESM1B_CSV     = DATA_DIR / "esm1b_cftr.csv"                  # tools/04
@@ -409,8 +411,20 @@ def load_clinvar_history(strict: bool = False) -> pd.DataFrame:
       clinvar_first_pathogenic  first archived release whose aggregate classification is
                       a clean Pathogenic / Likely pathogenic / Pathogenic-Likely
                       pathogenic call. Empty if ClinVar has never called it pathogenic.
-                      Equal to the earliest release in the series = already pathogenic
-                      when the archive opens, i.e. a BOUND rather than a date.
+      clinvar_pathogenic_date_basis  how to read that date, as a stored column rather
+                      than something each caller re-derives:
+                        'observed'         a real date from the archive
+                        'left_censored'    already pathogenic at the earliest archived
+                                           release, so the value is a BOUND, not a date
+                        'never_pathogenic' ClinVar has never called it pathogenic
+      clinvar_first_benign      the same, for the BENIGN side: first release whose
+                      aggregate is benign / likely benign / benign-likely benign. Without
+                      it a hold-out keeps every positive and drops every negative, leaving
+                      specificity and AUROC undefined while sensitivity still computes.
+      clinvar_benign_date_basis  'observed' / 'left_censored' / 'never_benign'. Its own
+                      never-marker, so a basis column always says which label it describes.
+                      'conflicting', 'uncertain significance' and 'not provided' are in
+                      NEITHER column -- a VUS is the unsolved case, not a benign call.
       clinvar_first_seen        first archived release the variant appears in at all
       clinvar_class_changes     how many times the canonical classification changed
       clinvar_ever_withdrawn    was pathogenic at one release and not at a later one
@@ -436,10 +450,60 @@ def load_clinvar_history(strict: bool = False) -> pd.DataFrame:
         return df
     _missing_extract("ClinVar history", CLINVAR_HIST_CSV, strict)
     return pd.DataFrame(columns=[
-        "allele_id", "variation_id", "clinvar_first_pathogenic", "clinvar_first_seen",
+        "allele_id", "variation_id", "clinvar_first_pathogenic",
+        "clinvar_pathogenic_date_basis", "clinvar_first_benign",
+        "clinvar_benign_date_basis", "clinvar_first_seen",
         "clinvar_class_changes", "clinvar_ever_withdrawn",
         "clinvar_current_significance", "clinvar_in_current_release",
         "clinvar_history_release", "source"])
+
+
+def load_cftr2_history_long(strict: bool = False) -> pd.DataFrame:
+    """CFTR2's per-variant determination at EVERY release (REAL) — the uncollapsed table.
+
+    One row per variant per release: ``variant_key``, ``release_date``,
+    ``determination_raw`` (CFTR2's exact string) and ``determination`` (normalised), plus
+    ``cdna_name`` and ``censored_observation``. ``load_cftr2_history()`` is the per-variant
+    summary derived from this; read this one when a summary column would hide the thing you
+    are looking at — an individual reclassification, or what a variant was called at a
+    specific release.
+
+    Built alongside the summary by benchmark/01_cftr2.ipynb section 2. Gitignored: a
+    per-variant table of CFTR2 determinations is exactly what its terms forbid
+    republishing, so aggregate before printing. Missing extract -> warns and returns empty
+    (strict=True raises). Cite CFTR2 (cftr2.org) if you use it.
+    """
+    if CFTR2_HIST_LONG_CSV.exists():
+        df = pd.read_csv(CFTR2_HIST_LONG_CSV, dtype={"variant_key": "string"})
+        df["source"] = "REAL"
+        return df
+    _missing_extract("CFTR2 history (long)", CFTR2_HIST_LONG_CSV, strict)
+    return pd.DataFrame(columns=[
+        "variant_key", "release_date", "determination_raw", "determination",
+        "cdna_name", "censored_observation", "source"])
+
+
+def load_clinvar_history_long(strict: bool = False) -> pd.DataFrame:
+    """ClinVar's aggregate classification at EVERY archived release (REAL) — uncollapsed.
+
+    One row per variant per release: ``release``, ``allele_id``, ``name``,
+    ``significance`` (ClinVar's exact aggregate string), ``significance_canon``
+    (normalised), ``review_status`` and ``is_pathogenic``. The star rating moves too, so a
+    variant can keep its call and change how much that call is worth.
+    ``load_clinvar_history()`` is the per-variant summary derived from this.
+
+    Built alongside the summary by benchmark/00_clinvar.ipynb section 5. ClinVar is public
+    domain, so this could ship; it is kept local only because it is bulky and rebuilt by
+    running that cell. Missing extract -> warns and returns empty (strict=True raises).
+    """
+    if CLINVAR_HIST_LONG_CSV.exists():
+        df = pd.read_csv(CLINVAR_HIST_LONG_CSV, dtype={"allele_id": "string"})
+        df["source"] = "REAL"
+        return df
+    _missing_extract("ClinVar history (long)", CLINVAR_HIST_LONG_CSV, strict)
+    return pd.DataFrame(columns=[
+        "release", "allele_id", "name", "significance", "significance_canon",
+        "review_status", "is_pathogenic", "source"])
 
 
 # =============================================================================
@@ -769,6 +833,15 @@ def load_cftr2_history(strict: bool = False) -> pd.DataFrame:
                         'left_censored'    already CF-causing at the 2015-08-13 floor,
                                            so the value is a BOUND, not a date
                         'never_cf_causing' CFTR2 has never called it CF-causing
+      cftr2_first_non_cf_causing  the same, for the BENIGN side: first release whose
+                      determination reads 'Non CF-causing'. A hold-out filtered only on
+                      the CF-causing date keeps every positive and drops every negative,
+                      which leaves specificity and AUROC undefined while sensitivity still
+                      computes and reads like accuracy.
+      cftr2_non_cf_date_basis  'observed' / 'left_censored' / 'never_non_cf_causing'.
+                      Its own never-marker, so a basis column always says which label it
+                      describes. 'Varying clinical consequence' is NOT a negative and is
+                      in neither column.
       cftr2_first_seen  first release the variant appears at all, any class
       cftr2_class_changes       how many times the determination changed
       cftr2_ever_withdrawn      was CF-causing at one release and not at a later one
@@ -795,6 +868,7 @@ def load_cftr2_history(strict: bool = False) -> pd.DataFrame:
     _missing_extract("CFTR2 history", CFTR2_HIST_CSV, strict)
     return pd.DataFrame(columns=[
         "cdna_name", "variant_key", "cftr2_first_cf_causing", "cftr2_date_basis",
+        "cftr2_first_non_cf_causing", "cftr2_non_cf_date_basis",
         "cftr2_first_seen", "cftr2_class_changes", "cftr2_ever_withdrawn",
         "cftr2_current_determination", "cftr2_in_current_release",
         "cftr2_history_release", "source"])
