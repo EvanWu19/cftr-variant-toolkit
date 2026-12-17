@@ -24,7 +24,14 @@ of a four-step recipe. The plumbing therefore sits in a module beside its
 notebook, which imports it and introduces every function in prose. Note what
 makes that acceptable and the old build_*.py scripts not: these are COMMITTED
 and read in the open. The recipe — which inputs, what to keep, what to write —
-still lives in the notebook. Nothing similar exists for any other dataset.
+still lives in the notebook.
+
+A third module, tools/cadd_build.py, is not plumbing for a notebook cell: it
+is the CADD build itself, run from the command line in three steps (snv, vcf,
+ingest) with a manual upload to CADD's scoring form between the last two.
+tools/09 section 3 describes the steps; tools/09 and predict/09 also import
+it, for the range guard and the GRCh38 reference check. Nothing similar exists
+for any other dataset.
 
 Design goals
 ------------
@@ -35,10 +42,12 @@ Design goals
 
 2.  **One data/ folder, no hidden cache.** Every dataset — whether pulled live
     from an API, filtered from a bulk download, or produced by running a model
-    locally — lands in ``data/`` once its owning notebook's fetch cell has run.
+    locally — lands in ``data/`` once its owning notebook's fetch cell (for
+    CADD, tools/cadd_build.py) has run.
     There is no separate ``_tmp_fetch/`` cache; a loader either finds its file
     in ``data/`` or falls back to DEMO (or raises, for the three live-queried
-    sources that have no DEMO fallback).
+    sources that have no DEMO fallback; CADD's returns an empty table and
+    warns).
 
 3.  **Beginner-readable.** Each function documents *what the tool is*, *what the
     score means*, *the threshold and why*, and *the primary reference*.
@@ -62,8 +71,12 @@ Real vs demo — and what a fresh clone actually ships
         1.51M indels; CC BY-NC 4.0, tools/07), Pangolin (1,892 of the 2,097
         CFTR2 targets scored by running the model locally; non-commercial,
         tools/08)
-      REAL, queried live per-call (no local data needed):
-        CADD v1.7 REST API
+      REAL only after you run tools/cadd_build.py, else an EMPTY table with a
+      warning (no DEMO fallback):
+        CADD v1.7 (6,523 of the 6,589 distinct ClinVar and CFTR2 variants
+        scored, through CADD's range API and its online scoring; non-commercial,
+        read by tools/09 section 3 and predict/09). tools/09 sections 1-2 score
+        single variants straight from the live API, which needs no local file.
 
     => The seven build-locally loaders fall back to a tiny DEMO table when their
        extract is missing. Pass ``strict=True`` to raise instead of silently
@@ -98,6 +111,9 @@ import pandas as pd
 PKG_DIR  = Path(__file__).resolve().parent
 DATA_DIR = PKG_DIR / "data"           # gitignored; built by each notebook's fetch/build cell
 PUBLISHABLE_DIR = DATA_DIR / "publishable"   # the 4 extracts whose licenses allow shipping
+OUT_DIR  = PKG_DIR / "outputs"        # gitignored; results, regenerated never committed
+# Not created on import -- a module import should not touch the filesystem. The
+# notebooks that write here call OUT_DIR.mkdir(exist_ok=True) themselves.
 
 
 def _extract(path: Path) -> Path:
@@ -128,6 +144,7 @@ ESM1B_CSV     = DATA_DIR / "esm1b_cftr.csv"                  # tools/04
 REVEL_CSV     = DATA_DIR / "revel_cftr_v1.3.csv"              # tools/05
 PRIMATEAI_CSV = DATA_DIR / "primateai_cftr.csv"               # tools/06
 PANGOLIN_CSV  = DATA_DIR / "pangolin_cftr.csv"                # tools/08
+CADD_CSV      = DATA_DIR / "cadd_cftr.csv"                    # tools/09 (tools/cadd_build.py)
 
 # CFTR locus, GRCh38. CFTR is on the PLUS (forward) strand of chromosome 7 (7q31.2),
 # so cDNA/coding alleles read the same as the genomic ref/alt — no complementing.
@@ -145,7 +162,10 @@ CFTR_MANE_TX = "NM_000492.4"       # MANE Select transcript
 THRESHOLDS = {
     # higher score = more pathogenic
     "am":         {"path": 0.564, "benign": 0.340},   # AlphaMissense class cuts
-    "eve":        {"path": 0.500, "benign": 0.500},   # EVE posterior midpoint
+    # EVE score midpoint. This is NOT the rule behind the stored `eve_class`, which is the
+    # release's own three-way label with an Uncertain band (see load_eve); predict/03
+    # compares the two.
+    "eve":        {"path": 0.500, "benign": 0.500},
     "revel":      {"path": 0.750, "benign": 0.290},   # REVEL (ACMG moderate / BP4)
     "primate_ai": {"path": 0.803, "benign": 0.483},   # PrimateAI
     # LOWER (more negative) = more damaging
@@ -153,7 +173,17 @@ THRESHOLDS = {
     # splice deltas: higher = more impact
     "spliceai":   {"high": 0.5,   "moderate": 0.2},   # SpliceAI DS_max
     "pangolin":   {"high": 0.5,   "moderate": 0.2},   # Pangolin
-    "cadd":       {"path": 15.0},                     # CADD PHRED (top ~3%)
+    # CADD PHRED. CADD publishes no calibrated classification cut: its own guidance
+    # (cadd.gs.washington.edu/info) suggests a cut between 10 and 20, perhaps 15, and warns
+    # that any choice is arbitrary. 15 is the top ~3.2% of all possible SNVs. One cut on
+    # both sides, so the stored call is binary -- there is no uncertain band.
+    "cadd":       {"path": 15.0, "benign": 15.0},
+    # Allele frequency is the ONE-DIRECTIONAL baseline: common => benign, rare => nothing.
+    # 0.05 is ACMG/AMP 2015's BA1 stand-alone-benign cut (Richards 2015, PMID 25741868).
+    # It is the general threshold, not a CFTR-specific one -- ClinGen's variant curation
+    # expert panels refine BA1/BS1 per gene, and a real CFTR curation should use the CFTR
+    # VCEP's number and gnomAD's Grpmax filtering AF rather than this joint AF.
+    "gnomad":     {"benign": 0.05},
 }
 
 # Which direction is "more damaging", per tool. Used by call_from_score().
@@ -236,15 +266,50 @@ def load_gnomad_all() -> pd.DataFrame:
     Returns one row per CFTR variant (~7,577), with `gnomad_class` one of:
     "missense" (scorable by AlphaMissense/EVE/REVEL/ESM1b/PrimateAI),
     "noncoding" (intron/synonymous/UTR/splice-region — outside what a
-    missense predictor models at all), or "other_coding" (stop_gained,
+    missense predictor models at all), "other_coding" (stop_gained,
     frameshift, inframe indel, start/stop lost/retained — protein-coding but
     not a single-residue substitution, so missense predictors don't apply;
-    typically evaluated via ACMG PVS1 instead).
+    typically evaluated via ACMG PVS1 instead), or "noncanonical" (gnomAD
+    reports no consequence for it on the canonical transcript).
+
+    `consequence`, `hgvs_c` and `hgvs_p` are relative to the canonical
+    transcript, ENST00000003084 = NM_000492.4, which is what every other
+    table in this toolkit is keyed to. That has to be arranged, because
+    gnomAD's per-gene query does not do it: it reports each variant against
+    whichever CFTR transcript gives the most severe consequence, so a variant
+    that is intronic in the canonical transcript can arrive as
+    `missense_variant` with a p. name numbered on a minor isoform. What gnomAD
+    reported is kept verbatim in `reported_transcript_id`,
+    `reported_consequence`, `reported_hgvs_c` and `reported_hgvs_p`, and
+    `canonical_source` says where the canonical annotation came from:
+    'gene_query' (the reported transcript was already the canonical one),
+    'transcript_query' (taken from gnomAD's query of the canonical transcript)
+    or 'none' (gnomAD offers no canonical annotation; the three canonical
+    columns are empty and the class is "noncanonical").
 
     `gnomad_af` is gnomAD v4.1's *joint* allele frequency (`joint.ac /
     joint.an`), which sums allele counts across the exome and genome cohorts
     before dividing — a real combined-cohort estimate, not the larger of two
     independently-normalized proportions.
+
+    `gnomad_call` is the stored interpretation, and it is deliberately
+    one-directional. Frequency evidence only ever argues for benignity: ACMG
+    BA1 makes a common allele stand-alone benign, but nothing makes a rare one
+    pathogenic — most of the genome is rare. So the three values are
+      'benign'        AF >= 0.05, ACMG BA1 (Richards 2015, PMID 25741868)
+      'uninformative' AF < 0.05 — rarity is not evidence of anything
+      'na'            no AF at all (joint_an == 0)
+    Note what this means for CF specifically: a recessive allele can be common
+    and still fully pathogenic. F508del sits near AF 1e-2, an order of
+    magnitude under BA1 — the cut is not tuned for recessive disease, and
+    treating 'uninformative' as 'not benign' would be a misreading.
+
+    `gnomad_release` carries what the fetch could actually establish. gnomAD's
+    API exposes no version for its own data (its `meta` field returns only
+    `clinvar_release_date`) and `gnomad_r4` is a dataset family covering v4.0,
+    v4.1 and v4.1.1 alike, so this is the requested dataset id plus fetch
+    timestamp, not a resolved release. Archive the extract if you need a run
+    pinned; the API only ever serves current.
 
     Thin reader only: the gnomAD GraphQL fetch that builds
     data/gnomad_cftr_all.tsv lives in tools/01_gnomad.ipynb (no precomputed
@@ -254,9 +319,30 @@ def load_gnomad_all() -> pd.DataFrame:
     if not fp.exists():
         raise FileNotFoundError(
             f"{fp} missing. Run the fetch cell in tools/01_gnomad.ipynb "
-            "(queries the gnomAD v4.1.1 GraphQL API live; no download needed).")
+            "(queries the gnomAD GraphQL API live; no download needed).")
     df = pd.read_csv(fp, sep="\t", low_memory=False)
+    if "reported_transcript_id" not in df.columns:
+        raise KeyError(
+            f"{fp} has no 'reported_transcript_id' column: it predates the "
+            "canonical-transcript annotation, so its consequence and hgvs columns mix "
+            "transcripts and its 'missense' class includes variants that are intronic in "
+            "the canonical transcript. Delete it and gnomad_cftr.release.json, then "
+            "re-run the fetch cell in tools/01_gnomad.ipynb.")
+    stray = df[(df["gnomad_class"] == "missense") & (df["canonical_source"] == "none")]
+    if len(stray):
+        raise ValueError(f"{len(stray)} gnomAD rows are classed missense without a "
+                         "canonical-transcript annotation")
     df["protein_variant"] = df["hgvs_p"].apply(hgvsp_to_short)
+    df["gnomad_call"] = df["gnomad_af"].apply(
+        lambda af: "na" if pd.isna(af)
+        else ("benign" if af >= THRESHOLDS["gnomad"]["benign"] else "uninformative"))
+    release_fp = _extract(DATA_DIR / "gnomad_cftr.release.json")
+    if release_fp.exists():
+        import json
+        meta = json.loads(release_fp.read_text())
+        df["gnomad_release"] = f"{meta['dataset_id']} fetched {meta['fetched_at_utc'][:10]}"
+    else:
+        df["gnomad_release"] = "unknown (pre-dates release tracking; re-run the fetch cell)"
     df["source"] = "REAL"
     return df
 
@@ -269,12 +355,13 @@ def load_gnomad_missense() -> pd.DataFrame:
     (tools/02, 05, 07 and the shared worked-example panel) uses.
 
     Returns columns: variant_id, hgvs_c, hgvs_p, protein_variant, consequence,
-    gnomad_af, source. One row per missense variant (~2,466).
+    gnomad_af, gnomad_call, gnomad_release, source. One row per variant that is
+    a missense change in the canonical transcript (~2,432).
     """
     df = load_gnomad_all()
     df = df[df["gnomad_class"] == "missense"]
-    return df[["variant_id", "hgvs_c", "hgvs_p", "protein_variant",
-               "consequence", "gnomad_af", "source"]].reset_index(drop=True)
+    return df[["variant_id", "hgvs_c", "hgvs_p", "protein_variant", "consequence",
+               "gnomad_af", "gnomad_call", "gnomad_release", "source"]].reset_index(drop=True)
 
 
 def load_gnomad_noncoding() -> pd.DataFrame:
@@ -283,7 +370,7 @@ def load_gnomad_noncoding() -> pd.DataFrame:
     Thin filter over load_gnomad_all() (gnomad_class == "noncoding") — the
     consequence classes a missense predictor can't reach at all: intronic,
     synonymous, UTR, splice-region. These are the substrate for the A2 splice
-    analysis. One row per non-coding variant (~4,717).
+    analysis. One row per variant that is non-coding in the canonical transcript (~4,614).
     """
     df = load_gnomad_all()
     return df[df["gnomad_class"] == "noncoding"].reset_index(drop=True)
@@ -352,9 +439,29 @@ def load_clinvar() -> pd.DataFrame:
     Returns EVERY CFTR/GRCh38 row ClinVar has (~6,100+, not just the ones with
     a simple missense name) — protein_variant is '' for anything that doesn't
     reduce to a single-residue missense change. Columns:
+      allele_id       ClinVar's #AlleleID — the only identifier present in every
+                      archived release, so this is what joins
+                      load_clinvar_history() (VariationID starts at 2018-12)
       variation_id    ClinVar's own stable ID (dedup key)
       hgvs_name        the raw combined HGVS Name, e.g.
                        'NM_000492.4(CFTR):c.1521_1523del (p.Phe508del)'
+      cdna_name       the c. part parsed back out of hgvs_name, e.g.
+                      'c.1521_1523del'. A CORROBORATING key, never an
+                      authoritative one: it is a string, transcript versions
+                      vary within the file (NM_000492.4 vs .3), and HGVS
+                      normalisation differs between sources. Join on
+                      chrom/pos/ref/alt where both sides have coordinates and
+                      use this to check that join, not to replace it.
+      chrom, pos, ref, alt   GRCh38 VCF-style coordinates (Chromosome,
+                      PositionVCF, ReferenceAlleleVCF, AlternateAlleleVCF) — the
+                      authoritative key for every coordinate-keyed predictor
+                      (REVEL, PrimateAI, SpliceAI, CADD). Missing (<NA>) in all
+                      three of pos/ref/alt for the rows ClinVar gives no VCF
+                      form: the file marks those with a sentinel
+                      (PositionVCF = -1, alleles 'na'), which reads as a valid
+                      integer and a valid string unless it is removed here.
+                      Count them with ``pos.isna()``; benchmark/00 section 1
+                      does. ``pos`` is nullable Int64 for that reason.
       protein_variant 1-letter missense key (e.g. 'G551D'), '' if not applicable
       clinvar_sig      RAW ClinicalSignificance text — no collapsing/interpretation
       clinsig_simple   ClinVar's OWN simplified flag (not ours): 1 = has >=1
@@ -375,11 +482,26 @@ def load_clinvar() -> pd.DataFrame:
     fp = _extract(DATA_DIR / "clinvar_cftr.tsv")
     if not fp.exists():
         raise FileNotFoundError(f"{fp} missing. Run the fetch cell in benchmark/00_clinvar.ipynb.")
-    df = pd.read_csv(fp, sep="\t", low_memory=False)
+    df = pd.read_csv(fp, sep="\t", low_memory=False,
+                     dtype={"#AlleleID": "string", "VariationID": "string",
+                            "Chromosome": "string", "ReferenceAlleleVCF": "string",
+                            "AlternateAlleleVCF": "string"})
+    for col in ("#AlleleID", "Chromosome", "PositionVCF"):
+        if col not in df.columns:
+            raise KeyError(
+                f"{fp.name} has no {col!r} column — it predates the coordinate/allele-id "
+                "columns. Delete it and data/clinvar_cftr.release.json, then re-run the "
+                "fetch cell in benchmark/00_clinvar.ipynb.")
     df["protein_variant"] = df["Name"].apply(extract_hgvsp_from_name).fillna("")
     out = pd.DataFrame({
-        "variation_id":   df.get("VariationID"),
+        "allele_id":      df["#AlleleID"],
+        "variation_id":   df["VariationID"],
         "hgvs_name":      df["Name"],
+        "cdna_name":      df["Name"].apply(extract_hgvsc_from_name).fillna(""),
+        "chrom":          df["Chromosome"],
+        "pos":            pd.to_numeric(df["PositionVCF"], errors="coerce"),
+        "ref":            df["ReferenceAlleleVCF"],
+        "alt":            df["AlternateAlleleVCF"],
         "protein_variant": df["protein_variant"],
         "clinvar_sig":    df["ClinicalSignificance"],
         "clinsig_simple": df.get("ClinSigSimple"),
@@ -393,6 +515,18 @@ def load_clinvar() -> pd.DataFrame:
     else:
         out["clinvar_release"] = "unknown (pre-dates release tracking; re-run the fetch cell)"
     out["source"] = "REAL"
+    # ClinVar's "no VCF form" sentinel must not survive as a coordinate. A row is either a
+    # complete coordinate or none; anything in between means the file changed convention.
+    pos = out["pos"].astype("Int64")
+    no_pos = (pos.isna() | (pos < 0)).fillna(True)
+    no_ref = out["ref"].isna() | out["ref"].str.lower().isin(["na", ""]).fillna(False)
+    no_alt = out["alt"].isna() | out["alt"].str.lower().isin(["na", ""]).fillna(False)
+    if not ((no_pos == no_ref) & (no_pos == no_alt)).all():
+        raise ValueError(
+            "some ClinVar rows carry part of a VCF coordinate but not all of it; the "
+            "'PositionVCF = -1, alleles na' sentinel no longer describes this file.")
+    out["pos"] = pos.mask(no_pos)
+    out.loc[no_pos, ["ref", "alt"]] = pd.NA
     return out.reset_index(drop=True)
 
 
@@ -594,8 +728,18 @@ def load_eve(demo: bool = False, strict: bool = False) -> pd.DataFrame:
     EVE (Evolutionary model of Variant Effect, Frazer 2021) is an UNSUPERVISED
     deep generative model trained on the multiple-sequence alignment of the
     protein family — it scores how well a variant fits evolutionary constraint.
-    Score in [0,1]; >= 0.5 ~ pathogenic. No clinical labels used → low
+    Score in [0,1], higher = more damaging. No clinical labels used → low
     circularity vs ClinVar.
+
+    Two interpretations of the score exist and they are not the same line:
+      * `eve_class` — the label EVE ships (`EVE_classes_75_pct_retained_ASM`): the same
+        0.5 midpoint, with the variants whose binary entropy is highest set to Uncertain.
+        Entropy is symmetric in the score, so the Uncertain band is centred on 0.5: across
+        the 26,809 CFTR variants it runs from about 0.359 to 0.641 and holds 20.6% of them.
+      * `call_from_score(score, "eve")` — the 0.5 midpoint in THRESHOLDS with no
+        abstention.
+    The two agree on every variant `eve_class` decides; they differ only inside the band,
+    where the first says Uncertain and the second still picks a side.
 
     REAL if the extract exists (`data/eve_cftr_2021-08.csv`, ~26,809 scored
     variants), built by the manual-download build cell in tools/03_eve.ipynb
@@ -654,7 +798,8 @@ def load_esm1b(demo: bool = False, strict: bool = False) -> pd.DataFrame:
             df["esm1b_release"] = json.loads(release_fp.read_text())["zip_member_packaged_at"]
         else:
             df["esm1b_release"] = "unknown (pre-dates release tracking; re-run the build cell)"
-        return df[["protein_variant", "esm1b_score", "esm1b_release", "source"]]
+        df["esm1b_call"] = df["esm1b_score"].apply(lambda s: call_from_score(s, "esm1b"))
+        return df[["protein_variant", "esm1b_score", "esm1b_call", "esm1b_release", "source"]]
     if not demo:
         _missing_extract("ESM1b", ESM1B_CSV, strict)
     d = _demo_frame()
@@ -711,6 +856,7 @@ def load_revel(demo: bool = False, strict: bool = False) -> pd.DataFrame:
             df["revel_release"] = json.loads(release_fp.read_text())["zip_member_packaged_at"]
         else:
             df["revel_release"] = "unknown (pre-dates release tracking; re-run the build cell)"
+        df["revel_call"] = df["revel_score"].apply(lambda s: call_from_score(s, "revel"))
         return df
     if not demo:
         _missing_extract("REVEL", REVEL_CSV, strict)
@@ -752,6 +898,8 @@ def load_primateai(demo: bool = False, strict: bool = False) -> pd.DataFrame:
             df["primateai_release"] = json.loads(release_fp.read_text())["gzip_embedded_date"]
         else:
             df["primateai_release"] = "unknown (pre-dates release tracking; re-run the build cell)"
+        df["primate_ai_call"] = df["primate_ai_score"].apply(
+            lambda s: call_from_score(s, "primate_ai"))
         return df
     if not demo:
         _missing_extract("PrimateAI", PRIMATEAI_CSV, strict)
@@ -772,9 +920,18 @@ def load_cftr2(demo: bool = False, strict: bool = False) -> pd.DataFrame:
     guidance that ClinVar submitters follow — so benchmarking against it is not
     circularity-free (tools/05_revel.ipynb section 2).
 
-    The full public CFTR2 variant list (~2,097 variants), built from a
-    manually-downloaded cftr2.org workbook by the build cell in
-    benchmark/01_cftr2.ipynb into ``data/cftr2_cftr.csv``. Returns a 1-letter
+    The full public CFTR2 variant list, built from a manually-downloaded cftr2.org
+    workbook by the build cell in benchmark/01_cftr2.ipynb into ``data/cftr2_cftr.csv``.
+    The extract mirrors the sheet: 2,097 rows = the 2,092 variants CFTR2's header counts
+    plus five trailing footnote lines, which carry no ``cftr2_class``. Filter on
+    ``cftr2_class.notna()`` before counting variants.
+
+    Coordinates (``grch38_chr/pos/ref/alt``) are missing for the variants CFTR2 gives none
+    for; ``cftr2_coord_note`` holds the workbook's own reason. ``grch38_chr`` reads as
+    float (7.0) because of those gaps, so cast through a nullable integer before building
+    a string key. ``cftr2_n_coords`` counts the distinct alleles behind the row's cDNA
+    name: a pipe-combined name (``c.3845G>A|c.3846G>A``) stands for two or three, and the
+    row carries only the first one's coordinate. Returns a 1-letter
     ``protein_variant`` key (e.g. 'G551D') for the ~780 simple-missense variants
     so it joins onto the AlphaMissense/gnomAD tables; non-missense rows carry an
     empty key but keep their legacy/cDNA names and genomic coordinates. Also
@@ -805,6 +962,67 @@ def load_cftr2(demo: bool = False, strict: bool = False) -> pd.DataFrame:
         _missing_extract("CFTR2", CFTR2_CSV, strict)
     d = _demo_frame()
     return d[["protein_variant", "cftr2_class", "source"]]
+
+
+def load_cftr2_alleles() -> pd.DataFrame:
+    """CFTR2 at allele level: one row per name in a variant's cDNA field (REAL, local only).
+
+    ``load_cftr2()`` has one row per CFTR2 variant, and a variant whose cDNA name is
+    pipe-combined (``c.3845G>A|c.3846G>A``) stands for two or three alleles of which that
+    row carries one coordinate. This table carries all of them, which is what a join
+    against an allele-level source (ClinVar, any VCF-keyed predictor) needs. Columns:
+      legacy_name   CFTR2's stable variant key — joins load_cftr2() for class and counts
+      cdna_name     the variant's full cDNA field, as in load_cftr2()
+      allele_cdna   this allele's own cDNA name
+      allele_n, n_alleles   position of this allele among the variant's, and how many
+      chrom, pos, ref, alt  GRCh38 VCF-style coordinate, same names and types as
+                    load_clinvar() (chrom is text, pos nullable Int64); missing where
+                    CFTR2 gives none
+      cftr2_coord_note      the workbook's reason for a missing coordinate
+      cftr2_release, source
+    Every one of the release's variants appears at least once, with or without a
+    coordinate. Built by the build cell in benchmark/01_cftr2.ipynb; never committed.
+    """
+    fp = DATA_DIR / "cftr2_cftr_alleles.csv"
+    if not fp.exists():
+        raise FileNotFoundError(f"{fp} missing. Run the build cell in benchmark/01_cftr2.ipynb.")
+    df = pd.read_csv(fp, dtype={"legacy_name": "string", "cdna_name": "string",
+                                "allele_cdna": "string", "chrom": "string", "pos": "Int64",
+                                "ref": "string", "alt": "string", "cftr2_coord_note": "string"})
+    import json
+    df["cftr2_release"] = json.loads((DATA_DIR / "cftr2_cftr.release.json").read_text())["release_date"]
+    df["source"] = "REAL"
+    return df
+
+
+def load_benchmark_alignment() -> pd.DataFrame:
+    """ClinVar's rows lined up with CFTR2's variants (REAL, local only).
+
+    Built by benchmark/02_clinvar_cftr2.ipynb. Three kinds of row in one table: a matched
+    (CFTR2 allele, ClinVar row) pair, a CFTR2 variant ClinVar does not have, and a ClinVar
+    row CFTR2 does not have. Columns:
+      legacy_name, allele_cdna   the CFTR2 variant and which of its alleles (missing on a
+                                 ClinVar-only row)
+      allele_id, clinvar_cdna    the ClinVar row (missing on a CFTR2-only row)
+      basis          how the pair was found: 'coordinate, names agree', 'coordinate, names
+                     differ', 'cDNA name only', or 'not found'
+      shared_clinvar_row   True for a name match that lands on a ClinVar row another CFTR2
+                     variant owns by coordinate; exclude these to count ClinVar rows once
+      why_not        for a CFTR2-only variant, why no ClinVar row was found
+      cftr2_class, clinvar_sig, review_status   both sources' own labels, side by side —
+                     never merged into one call
+      clinvar_release, cftr2_release, source
+    One CFTR2 variant can match several ClinVar rows (a pipe-combined cDNA name stands for
+    several alleles), so count variants with ``legacy_name.nunique()``, not ``len``.
+    """
+    fp = DATA_DIR / "cftr2_cftr_clinvar_alignment.csv"
+    if not fp.exists():
+        raise FileNotFoundError(f"{fp} missing. Run benchmark/02_clinvar_cftr2.ipynb.")
+    df = pd.read_csv(fp, dtype={"legacy_name": "string", "allele_cdna": "string",
+                                "allele_id": "string", "clinvar_cdna": "string",
+                                "why_not": "string"})
+    df["source"] = "REAL"
+    return df
 
 
 def load_cftr2_demo() -> pd.DataFrame:
@@ -1010,6 +1228,8 @@ def load_spliceai(demo: bool = False, strict: bool = False) -> pd.DataFrame:
             df["spliceai_release"] = json.loads(release_fp.read_text())["resolved_version"]
         else:
             df["spliceai_release"] = "unknown (pre-dates release tracking; re-run the build cell)"
+        df["spliceai_call"] = df["spliceai_ds_max"].apply(
+            lambda s: call_from_score(s, "spliceai"))
         df["source"] = "REAL"
         return df
     if not demo:
@@ -1071,11 +1291,70 @@ def load_pangolin(demo: bool = False, strict: bool = False) -> pd.DataFrame:
             df["pangolin_release"] = json.loads(release_fp.read_text())["resolved_version"]
         else:
             df["pangolin_release"] = "unknown (pre-dates release tracking; re-run the build cell)"
+        df["pangolin_call"] = df["pangolin_score"].apply(
+            lambda s: call_from_score(s, "pangolin"))
         return df  # source column set by the build cell (DEMO for curated scope)
     if not demo:
         _missing_extract("Pangolin", PANGOLIN_CSV, strict)
     d = load_splice_demo()
     return d[["variant_id", "hgvs_c", "legacy_name", "pangolin_score", "source"]]
+
+
+def load_cadd(strict: bool = False) -> pd.DataFrame:
+    """CADD v1.7 PHRED scores for every ClinVar / CFTR2 variant in CFTR — REAL or empty.
+
+    CADD ships no per-gene file. ``tools/cadd_build.py`` caches one,
+    ``data/cadd_cftr.csv``, over the union of both benchmarks' GRCh38 variants, by the
+    two routes CADD itself offers:
+
+    * ``cadd_route == "api_snv"`` — pre-scored SNVs from the range API. That endpoint
+      truncates silently past 100 bases; the build never asks for more and asserts every
+      requested position came back.
+    * ``cadd_route == "online_scoring"`` — indels and multi-nucleotide substitutions,
+      which the API does not serve, scored from scratch by CADD's own online pipeline
+      from an uploaded VCF.
+
+    One row per requested variant, scored or not: an unscored row keeps a
+    ``skip_reason`` (``pending_online_scoring``, ``ref_equals_alt``, ...), so coverage is
+    auditable. Keyed by genomic coordinate (chrom, pos, ref, alt). ``cadd_phred`` is the
+    score to cut on — PHRED-scaled against all ~8.6e9 possible SNVs, so 10 = top 10%,
+    20 = top 1% — and ``cadd_raw`` is the one CADD recommends for rank tests between sets.
+
+    ``cadd_call`` is binary at PHRED 15 (see THRESHOLDS). ``cadd_release`` is the model's
+    release — v1.7, 2024-01-05 — which is the temporal anchor (TOOL_YEAR); the run's own
+    provenance is in data/cadd_cftr.release.json.
+
+    There is no DEMO fallback: CADD has no hand-authored table in this module (the
+    splice-demo panel carries a few illustrative ``cadd_phred`` values, which are not a
+    substitute). If the extract is absent this warns and returns an EMPTY frame with the
+    right columns; strict=True raises.
+
+    LICENSE: free for non-commercial use; cite Schubach et al. 2024 (PMID 38183205).
+    Do not republish the extract.
+    """
+    cols = ["chrom", "pos", "ref", "alt", "variant_class", "cadd_raw", "cadd_phred",
+            "cadd_route", "skip_reason", "source", "cadd_release", "cadd_call"]
+    fp = _extract(CADD_CSV)
+    if not fp.exists():
+        msg = (f"CADD: extract not found at {CADD_CSV} — returning an EMPTY table. Build it "
+               f"with `python tools/cadd_build.py snv` (see data/README.md), or pass "
+               f"strict=True to raise.")
+        if strict:
+            raise FileNotFoundError(msg)
+        warnings.warn(msg, stacklevel=2)
+        return pd.DataFrame(columns=cols)
+    df = pd.read_csv(fp, dtype={"chrom": str, "ref": str, "alt": str,
+                                "cadd_route": str, "skip_reason": str},
+                     keep_default_na=False,
+                     na_values={"cadd_raw": [""], "cadd_phred": [""]})
+    release_fp = _extract(DATA_DIR / "cadd_cftr.release.json")
+    if release_fp.exists():
+        import json
+        df["cadd_release"] = json.loads(release_fp.read_text())["resolved_version"]
+    else:
+        df["cadd_release"] = "unknown (no release stamp; re-run tools/cadd_build.py)"
+    df["cadd_call"] = df["cadd_phred"].apply(lambda s: call_from_score(s, "cadd"))
+    return df[cols]
 
 
 # =============================================================================
@@ -1115,6 +1394,16 @@ def call_from_score(score, tool: str) -> str:
     if score is None or (isinstance(score, float) and np.isnan(score)):
         return "na"
     t = THRESHOLDS[tool]
+    if "high" in t:
+        # SpliceAI / Pangolin publish impact tiers, not a pathogenic/benign cut: >= 0.5
+        # "high impact", >= 0.2 "moderate". Mapped onto the same three words the other
+        # tools use so one vocabulary runs through the predict/ series -- but read it as
+        # "predicted to disrupt splicing", which is a mechanism claim, not a clinical
+        # one. A splice model says nothing about a variant whose mechanism is not
+        # splicing; predict/ restricts each tool to its own domain before scoring it.
+        if score >= t["high"]:
+            return "pathogenic"
+        return "uncertain" if score >= t["moderate"] else "benign"
     if HIGHER_IS_WORSE.get(tool, True):
         if score >= t["path"]:
             return "pathogenic"
@@ -1125,6 +1414,84 @@ def call_from_score(score, tool: str) -> str:
         if score <= t["path"]:
             return "pathogenic"
         return "benign" if score > t["benign"] else "uncertain"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Threshold-free metrics — AUROC / AUPRC, numpy only
+# ─────────────────────────────────────────────────────────────────────────────
+# The predict/ notebooks need these on hold-out sets small enough (17 CFTR2 negatives
+# for a 2023 tool) that sensitivity/specificity at a single cut-point swing between 0
+# and 1 on one variant. Written out rather than imported so the tie handling is visible
+# and so the toolkit keeps its four-package dependency footprint (no scikit-learn).
+def auroc(scores, labels) -> float:
+    """Area under the ROC curve, via the rank identity. NaN if either class is empty.
+
+    ``labels`` is boolean-like, True = the positive class. Uses the Mann-Whitney U
+    form -- AUROC = P(score of a random positive > score of a random negative), with
+    ties counted as half -- which is exact and needs no threshold sweep. Average ranks
+    handle tied scores, which matter here: allele frequency has thousands of exact ties
+    at the same low AC/AN.
+    """
+    s = pd.Series(scores).astype(float)
+    y = pd.Series(labels).astype(bool).reindex(s.index)
+    ok = s.notna()
+    s, y = s[ok], y[ok]
+    n_pos, n_neg = int(y.sum()), int((~y).sum())
+    if n_pos == 0 or n_neg == 0:
+        return float("nan")
+    ranks = s.rank(method="average")
+    return float((ranks[y].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
+
+
+def auprc(scores, labels) -> float:
+    """Average precision — area under the precision/recall curve. NaN if no positives.
+
+    The honest metric when the positive class is rare: AUROC's denominator is dominated
+    by the majority class, so a model can post a high AUROC while its top-ranked calls
+    are mostly wrong. Reported alongside the positive-class base rate, which is what
+    AUPRC must be compared against (a random ranker scores the base rate, not 0.5).
+
+    Computed as sum((R_k - R_k-1) * P_k) over descending score, with all rows sharing a
+    score collapsed into one step so tied scores cannot be ordered favourably.
+    """
+    s = pd.Series(scores).astype(float)
+    y = pd.Series(labels).astype(bool).reindex(s.index)
+    ok = s.notna()
+    s, y = s[ok], y[ok]
+    n_pos = int(y.sum())
+    if n_pos == 0 or len(s) == 0:
+        return float("nan")
+    order = s.sort_values(ascending=False).index
+    y_sorted = y.loc[order]
+    # Collapse ties: one step per distinct score, not per row.
+    grp = s.loc[order].reset_index(drop=True)
+    last_of_tie = grp.ne(grp.shift(-1)).to_numpy()
+    tp = y_sorted.cumsum().to_numpy()[last_of_tie]
+    seen = np.arange(1, len(y_sorted) + 1)[last_of_tie]
+    precision = tp / seen
+    recall = tp / n_pos
+    d_recall = np.diff(recall, prepend=0.0)
+    return float((precision * d_recall).sum())
+
+
+def binary_metrics(y_true, y_pred_positive) -> dict:
+    """TP/FP/FN/TN plus sensitivity and specificity for two boolean arrays.
+
+    Sensitivity/specificity come back as NaN when their denominator is empty, rather
+    than 0 — an undefined rate and a rate of zero are different claims, and on the
+    date-filtered hold-outs the negative class gets small enough that the difference
+    decides whether a number should be reported at all.
+    """
+    y = pd.Series(y_true).astype(bool)
+    p = pd.Series(y_pred_positive).astype(bool).reindex(y.index)
+    tp = int((y & p).sum())
+    fp = int((~y & p).sum())
+    fn = int((y & ~p).sum())
+    tn = int((~y & ~p).sum())
+    return {"TP": tp, "FP": fp, "FN": fn, "TN": tn,
+            "n_pos": tp + fn, "n_neg": tn + fp,
+            "sensitivity": tp / (tp + fn) if (tp + fn) else float("nan"),
+            "specificity": tn / (tn + fp) if (tn + fp) else float("nan")}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1146,12 +1513,36 @@ def hgvsp_to_short(hgvsp) -> str | None:
 
 
 def extract_hgvsp_from_name(name) -> str | None:
-    """Pull the protein change out of a ClinVar 'Name' field → short key."""
+    """Pull the protein change out of a ClinVar 'Name' field → short key.
+
+    Only a complete substitution or stop is a key. The closing parenthesis is part of
+    the match so that a longer description cannot be read by its first three tokens:
+    'p.Glu726Argfs' is a frameshift, and without the anchor it returns 'E726R', which is
+    a real AlphaMissense key for a different event.
+    """
     import re
     if name is None:
         return None
-    m = re.search(r"p\.([A-Z][a-z]{2}\d+[A-Z][a-z]{2}|[A-Z][a-z]{2}\d+Ter)", str(name))
+    m = re.search(r"p\.([A-Z][a-z]{2}\d+[A-Z][a-z]{2}|[A-Z][a-z]{2}\d+Ter)\)", str(name))
     return hgvsp_to_short("p." + m.group(1)) if m else None
+
+
+def extract_hgvsc_from_name(name) -> str | None:
+    """Pull the cDNA change out of a ClinVar 'Name' field.
+
+    'NM_000492.4(CFTR):c.1521_1523del (p.Phe508del)' -> 'c.1521_1523del'
+
+    Corroboration only, never an authoritative join key. The transcript version
+    is deliberately dropped so rows on NM_000492.3 compare against .4 ones, and
+    that is exactly the kind of silent coercion that makes a string key unsafe:
+    join on coordinates and use this to check the result. Returns None for the
+    rows named on a genomic accession (NC_/NG_), which carry no c. at all.
+    """
+    import re
+    if name is None:
+        return None
+    m = re.search(r":(c\.[^ ]+)", str(name))
+    return m.group(1) if m else None
 
 
 if __name__ == "__main__":
@@ -1183,5 +1574,4 @@ if __name__ == "__main__":
     _try("SpliceAI", load_spliceai)
     _try("Pangolin", load_pangolin)
     _try("splice demo", load_splice_demo)
-    # CADD has no thin reader here -- it is a live per-call API with no local file,
-    # so there is nothing to smoke-test. Its fetch helper lives in tools/09_cadd.ipynb.
+    _try("CADD", load_cadd)        # REAL if data/cadd_cftr.csv exists, else empty

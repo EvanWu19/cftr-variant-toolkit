@@ -26,15 +26,17 @@ walkthrough.
 
 ## Data
 
-**Four of the ten per-CFTR extracts ship with the repo** and load with no setup — gnomAD
+**Four of the eleven per-CFTR extracts ship with the repo** and load with no setup — gnomAD
 (ODbL+MIT), AlphaMissense (CC BY 4.0), EVE (MIT) and ClinVar (CC0), all in
 [`data/publishable/`](data/publishable/LICENSES.md) with per-file attribution.
 
-Six may **not** be redistributed, so their notebooks show you how to fetch or build them
+Seven may **not** be redistributed, so their notebooks show you how to fetch or build them
 yourself: **REVEL** (non-commercial), **PrimateAI** (Illumina "research use only"), **ESM1b**
 (scores are CC BY-NC, incompatible with this repo's MIT licence), **SpliceAI** (CC BY-NC 4.0),
-**Pangolin** (non-commercial — you run the model rather than download a table) and **CFTR2**
-(its terms forbid republishing any portion, including derived extracts). Until you build those, their loaders
+**Pangolin** (non-commercial — you run the model rather than download a table), **CADD**
+(separate academic and commercial terms — `tools/cadd_build.py` caches it for the benchmark
+variants; its loader returns an empty table until then, never DEMO) and **CFTR2**
+(its terms forbid republishing any portion, including derived extracts). Until you build the others, their loaders
 return a small **DEMO** table and say so — every dataframe carries a `source` column reading
 `REAL` or `DEMO`, and `strict=True` raises instead of falling back. **Never quote a DEMO value
 as a finding.**
@@ -108,7 +110,7 @@ annotated version.
 | 06 | [`06_primateai.ipynb`](tools/06_primateai.ipynb) | PrimateAI — semi-supervised, near-saturating | ⬇ build it |
 | 07 | [`07_spliceai.ipynb`](tools/07_spliceai.ipynb) | SpliceAI — splice deltas, and what "masked" costs | ⬇ build it |
 | 08 | [`08_pangolin.ipynb`](tools/08_pangolin.ipynb) | Pangolin — a second splice model, and how independent it isn't | ⬇ build it |
-| 09 | [`09_cadd.ipynb`](tools/09_cadd.ipynb) | CADD — one score across every variant class, live API | 🌐 live |
+| 09 | [`09_cadd.ipynb`](tools/09_cadd.ipynb) | CADD — one score across every variant class: the live API per variant, and the cached extract `cadd_build.py` builds for the benchmarks | 🌐 live · ⬇ build the cache |
 
 ### `benchmark/` — the truth sets tools get graded against
 
@@ -116,6 +118,7 @@ annotated version.
 |---|---|---|---|
 | 00 | [`00_clinvar.ipynb`](benchmark/00_clinvar.ipynb) | ClinVar — crowd-sourced clinical assertions | ✅ included |
 | 01 | [`01_cftr2.ipynb`](benchmark/01_cftr2.ipynb) | CFTR2 — disease-specific functional truth set | ⬇ build it |
+| 02 | [`02_clinvar_cftr2.ipynb`](benchmark/02_clinvar_cftr2.ipynb) | The two truth sets lined up — overlap, agreement, independence, and which made each call first | ⬇ needs 01's build |
 
 ## Setup
 
@@ -135,7 +138,7 @@ Prefer to do it by hand, or not on Windows:
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt                                    # tools/01–07, benchmark/00–01
+pip install -r requirements.txt                                    # tools/01–07, benchmark/00–02
 pip install torch --index-url https://download.pytorch.org/whl/cpu # tools/08 only
 pip install -r requirements-pangolin.txt                           # tools/08 only, needs git
 jupyter lab
@@ -171,11 +174,13 @@ cftr-variant-toolkit/
 ├── docs/architecture.md  ← how a public source becomes a worklist (diagram)
 ├── tools/                ← 01–09, committed with outputs
 │   ├── spliceai_build.py ← tabix/bgzf plumbing for 07 (pysam won't build on Windows)
-│   └── pangolin_build.py ← model loading + scoring for 08. The only two build helpers
-│                           outside a notebook; both committed and imported in view.
-│                           The _build suffix stops them shadowing the PyPI packages
-│                           of the same name when run from tools/
-├── benchmark/            ← 00–01, committed with outputs
+│   ├── pangolin_build.py ← model loading + scoring for 08
+│   └── cadd_build.py     ← CADD range-API + online-scoring cache for predict/09.
+│                           The only three build helpers outside a notebook; all
+│                           committed and imported in view. The _build suffix stops
+│                           them shadowing the packages of the same name when run
+│                           from tools/
+├── benchmark/            ← 00–02, committed with outputs
 └── data/                 ← gitignored except:
     ├── README.md         ← fetch/build guide
     └── publishable/      ← the 4 shareable extracts + LICENSES.md

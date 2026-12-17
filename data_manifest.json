@@ -1,22 +1,22 @@
 {
   "_comment": "Provenance + reproducibility manifest for the toolkit's REAL data sources. IMPORTANT: by default nothing here ships in the repo -- all of data/ and outputs/ are gitignored. 'local_file' is where an extract lives AFTER you build it locally (see data/README.md); it is NOT committed. Every dataset's fetch/build code lives in the notebook named in 'built_by' -- there is no separate build_*.py or fetch_*.py script anymore, and no separate _tmp_fetch/ cache; everything lands in data/. derived_extract entries carry a sha256/rows so verify_data.py can detect drift in your local build; live_fetch entries are not hash-checked because their source can legitimately change between runs (ClinVar updates ~weekly).",
   "_publishable_comment": "'publishable' was added 2026-07-31 after re-verifying each dataset's redistribution terms; the per-dataset 'license' and 'publishable_note' fields below carry the reasoning. Values: 'yes' = permissive, safe to commit/host with attribution; 'noncommercial' = may be hosted by a strictly non-commercial tool with NC notice, but NOT committed to the public repo; 'no' = do not redistribute (ND, or redistribution unaddressed); 'confirm' = terms unresolved, treat as 'no' until checked.",
-  "ships_in_repo": "data/publishable/ only: gnomAD, AlphaMissense, EVE, ClinVar (4 of 10 per-CFTR extracts). ESM1b, REVEL, PrimateAI, SpliceAI, Pangolin and CFTR2 are NOT redistributable — build them locally, see data/README.md.",
+  "ships_in_repo": "data/publishable/ only: gnomAD, AlphaMissense, EVE, ClinVar (4 of 11 per-CFTR extracts). ESM1b, REVEL, PrimateAI, SpliceAI, Pangolin, CADD and CFTR2 are NOT redistributable — build them locally, see data/README.md.",
   "schema_version": 2,
   "license_review_date": "2026-07-31",
   "datasets": {
     "gnomad_all": {
       "notebook": "tools/01",
       "kind": "live_fetch",
-      "sha256": "32eaa23dd527293e879b099872c664c57a7ef49aa3a9eadb39a971bbef1d51ba",
+      "sha256": "6269b0f9635870973ac57aff8b7c2802044f87042dea1f8be8d8d8c601886cc8",
       "rows": 7577,
       "built_by": "tools/01_gnomad.ipynb (fetch cell)",
       "source": "https://gnomad.broadinstitute.org/api (GraphQL)",
       "query": "gene(gene_id: ENSG00000001626, reference_genome: GRCh38){ start stop variants(dataset: gnomad_r4){ variant_id hgvsc hgvsp consequence exome{ac an af filters} genome{ac an af filters} joint{ac an filters} } }",
-      "version": "gnomAD v4.1.1 (gnomad_r4), patch-released 2026-03-30 on the v4.1 exome+genome joint-calling release (2024-04-19).",
+      "version": "gnomAD v4.1.1 (gnomad_r4), patch-released 2026-03-30 on the v4.1 exome+genome joint-calling release (2024-04-19). That is the release gnomAD documented as current, not one the API confirmed: it exposes no version field for its own data and gnomad_r4 is a dataset family (v4.0/v4.1/v4.1.1). The fetch cell therefore records the dataset id and fetch time into data/gnomad_cftr.release.json, exposed via load_gnomad_all() as the gnomad_release column.",
       "license": "ODbL (Open Database License) + MIT terms; attribute gnomAD, keep-open, share-alike-under-ODbL, no reidentification. Verified 2026-07-31.",
       "publishable": "yes",
-      "note": "NO PASS/AC filter applied -> 7577 CFTR variants (all consequence classes), incl. AC0-filtered; browser's default PASS+AC>0 view is smaller (see the funnel in tools/01, computed live from joint_filters -- not hardcoded). gnomad_af is gnomAD v4.1's joint (exome+genome combined) AC/AN, not max(exome_af, genome_af). Classified locally into gnomad_class (missense/noncoding/other_coding); gnomad_missense/gnomad_noncoding are in-memory filters over this one table via toolkit.py's load_gnomad_missense()/load_gnomad_noncoding(), not separate files. Publish frequency columns only; gnomAD's bundled SpliceAI annotation is CC BY-NC.",
+      "note": "NO PASS/AC filter applied -> 7577 CFTR variants (all consequence classes), incl. AC0-filtered; browser's default PASS+AC>0 view is smaller (see the funnel in tools/01, computed live from joint_filters -- not hardcoded). gnomad_af is gnomAD v4.1's joint (exome+genome combined) AC/AN, not max(exome_af, genome_af). Classified locally into gnomad_class (missense/noncoding/other_coding); gnomad_missense/gnomad_noncoding are in-memory filters over this one table via toolkit.py's load_gnomad_missense()/load_gnomad_noncoding(), not separate files. Publish frequency columns only; gnomAD's bundled SpliceAI annotation is CC BY-NC. consequence/hgvs_c/hgvs_p are relative to the canonical transcript ENST00000003084 (NM_000492.4): the per-gene query reports each variant against the transcript with the most severe consequence (reported_transcript_id), so the fetch also queries the canonical transcript and re-anchors the 262 rows reported elsewhere -- 112 take the canonical annotation from that query, 150 have none and are classed 'noncanonical'. Classes after re-anchoring: 2,432 missense / 4,614 noncoding / 381 other_coding / 150 noncanonical (before: 2,466 / 4,717 / 394, with 37 of the 'missense' rows not missense in the canonical transcript). The gene-query values are kept verbatim in reported_*.",
       "local_file": "data/gnomad_cftr_all.tsv"
     },
     "alphamissense": {
@@ -35,25 +35,26 @@
     "clinvar": {
       "notebook": "benchmark/00",
       "kind": "live_fetch",
-      "sha256": "bad56b5c4875bf5cb7d168074a9ca75a7fa7b403d2d8aa1fb224260e679d783b",
-      "columns": ["VariationID", "Name", "Type", "ClinicalSignificance", "ClinSigSimple", "ReviewStatus"],
+      "sha256": "d83f465fc39ae275268d7865dc4307cb37c580c9c95c9a5a9944a805f2c57394",
+      "rows": 6174,
+      "columns": ["#AlleleID", "VariationID", "Name", "Type", "ClinicalSignificance", "ClinSigSimple", "ReviewStatus", "Chromosome", "PositionVCF", "ReferenceAlleleVCF", "AlternateAlleleVCF"],
       "built_by": "benchmark/00_clinvar.ipynb (fetch cell)",
       "source": "ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/variant_summary.txt.gz (or archive/variant_summary_YYYY-MM.txt.gz for a pinned release)",
       "version": "PINNED to CLINVAR_RELEASE='2026-08', NCBI's dated monthly archive, so this snapshot and the clinvar_history release series are the same file and compare row-for-row. Set CLINVAR_RELEASE='latest' for the rolling file instead, dated via HTTP Last-Modified; the row count then drifts by design and will no longer match the history.",
       "license": "CC0 1.0 / U.S. public domain; NCBI places no use/distribution restrictions, attribution requested, don't imply endorsement. Verified 2026-07-31.",
       "publishable": "yes",
-      "note": "ClinVar updates ~weekly; every fetch records its resolved version into data/clinvar_cftr.release.json and the clinvar_release column. All CFTR/GRCh38 rows are kept (not just missense) -- includes VariationID, Name, Type, ClinicalSignificance, ClinSigSimple, ReviewStatus.",
-      "rows": 6174,
+      "note": "ClinVar updates ~weekly; every fetch records its resolved version into data/clinvar_cftr.release.json and the clinvar_release column. All CFTR/GRCh38 rows are kept (not just missense) -- includes #AlleleID (the key that joins clinvar_history), VariationID, Name, Type, ClinicalSignificance, ClinSigSimple, ReviewStatus, and the GRCh38 VCF coordinate (Chromosome, PositionVCF, ReferenceAlleleVCF, AlternateAlleleVCF; PositionVCF is -1 with 'na' alleles for the 17 variants ClinVar gives no VCF form).",
       "local_file": "data/clinvar_cftr.tsv",
-      "publishable_note": "SHIPPED in data/publishable/. CC0 1.0 / U.S. public domain — no redistribution restriction. The shipped copy is a point-in-time snapshot of a rolling weekly release; the exact version is pinned by the clinvar_release column and clinvar_cftr.release.json. Re-fetch for a current view."
+      "publishable_note": "SHIPPED in data/publishable/. CC0 1.0 / U.S. public domain — no redistribution restriction. The shipped copy is the pinned 2026-08 monthly archive release, identical to the local build (same sha256); the version is carried by the clinvar_release column and clinvar_cftr.release.json."
     },
     "cftr2": {
       "notebook": "benchmark/01",
       "kind": "derived_extract",
       "local_file": "data/cftr2_cftr.csv",
-      "sha256": "298dbc42e3496a477641c8e6a6f69cc1d4feef9c749bc78f8235ccae90215813",
+      "sha256": "a733dbc75ba71e3d1d2d8a47ed8e1abc4296690e1a1b87650d2afb55e9c1721d",
       "rows": 2097,
       "built_by": "benchmark/01_cftr2.ipynb (build cell; xlsx download from cftr2.org)",
+      "row_note": "2,097 rows = the 2,092 variants CFTR2's header reports + 5 footnote lines from the sheet, which carry no cftr2_class. 199 variants have no GRCh38 coordinate (cftr2_coord_note gives the workbook's reason); 70 have a pipe-combined cDNA name standing for 2-3 alleles, of which the row carries the first (cftr2_n_coords).",
       "raw_source": "data/CFTR2_30January2026.xlsx (external, not committed)",
       "source": "https://cftr2.org variant-list history tab",
       "version": "Release date is read from the workbook's own header and recorded in data/cftr2_cftr.release.json (currently '30 January 2026'). Past releases stay downloadable at https://cftr2.org/sites/default/files/CFTR2_<DDMonthYYYY>.xlsx, so a run can be pinned to a specific release.",
@@ -155,12 +156,19 @@
       "note": "Model output you generated yourself (better footing than redistributing a licensor's table), but the model license is non-commercial — a strictly non-commercial tool may host it with citation; do NOT commit to the public repo. No precomputed Pangolin release has been found, and it is not carried in dbNSFP, so running the model is the only route to scores rather than a fallback. Default scope (SCOPE = \"cftr2\") runs it over the CFTR2 list: 2,097 rows, 1,893 with GRCh38 coords, 1,892 scored, SNVs AND indels. SCOPE = \"curated\" scores only the 5 classic CF splice alleles as a fast install check. BOTH are source=REAL: a narrower scope is less coverage, not less real output, and DEMO in this repo means hand-authored illustrative numbers (the earlier 'label follows coverage' rule mislabelled real model output as DEMO and has been dropped). Unscorable rows are kept with a skip_reason (204 lack CFTR2 coords; 1 event >100 bp). pangolin_score is a COLLAPSE -- max(gain, |loss|) over the +/-50 bp window -- so unlike SpliceAI's retained deltas the direction of the change is not recoverable from the extract. NB Pangolin is NOT architecturally independent of SpliceAI: per Zeng & Li 2022, 'Pangolin's architecture resembles that used in SpliceAI' (same 16 dilated residual blocks, same ~10 kb receptive field; verified against pangolin/model.py, whose L/W/AR match SpliceAI-10k), differing in the output layer and in supervision (quantitative splice-site usage across 4 species and 4 tissues vs SpliceAI's binary annotated-site target). Agreement between the two is partial corroboration, not two independent votes -- treat accordingly in any cross-tool benchmark. The sha256/rows here identify the exact extract tools/08's committed outputs were produced from; note verify_data.py hashes only 'derived_extract' entries, so for this 'model_run' entry they are provenance rather than an enforced check."
     },
     "cadd": {
-      "notebook": "tools/09",
-      "kind": "live_api",
+      "notebook": "predict/09 (cached extract); tools/09 (live, per variant)",
+      "kind": "api_cache",
+      "local_file": "data/cadd_cftr.csv",
+      "sha256": "26f7a122e1e750a41539794feab800a86274a736cd2dd2433125ba5d83510cf9",
+      "rows": 6589,
+      "built_by": "tools/cadd_build.py (snv | vcf | ingest); the indel/MNV upload to cadd.gs.washington.edu/score is a manual step",
+      "raw_source": "CADD range API (pre-scored SNVs, <= 100 bases per request) + CADD online scoring of an uploaded VCF (indels and multi-nucleotide substitutions, scored from scratch)",
       "source": "https://cadd.gs.washington.edu/api/v1.0/GRCh38-v1.7/",
-      "version": "CADD v1.7 (GRCh38), released 2024-01-05 — Schubach et al. 2024, Nucleic Acids Research 52(D1):D1143, PMID 38183205, doi 10.1093/nar/gkad989. CORRECTED 2026-08-15: this entry previously cited Rentzsch et al. 2021 (PMID 33618777) for v1.7, but that paper is CADD-Splice = v1.6; the v1.7 release notes open by describing what changed 'Since the CADD v1.6 release in 2021'. v1.7 added ESM-1v protein language model scores, a regulatory CNN over open-chromatin regions, and Zoonomia (241-mammal) conservation. There is no file to hash: the version pinned in the URL is the only anchor, and tools/09 returns it alongside every score.",
-      "publishable": "live",
-      "note": "Queried live per-variant; cache responses to make reproducible. Do NOT cache-and-republish (CADD has separate academic/commercial terms). NOT trained on clinical labels — the v1.7 release notes describe contrasting >14M human-lineage-derived variants (proxy-neutral) against a size-matched simulated set (proxy-deleterious) — so DIRECT ClinVar circularity is low. But CADD is a META-MODEL and this toolkit is inside it: the v1.7 feature table lists 'Masked SpliceAI' acceptor/donor gain/loss scores (the same masked flavour tools/07 builds), MMSplice features, and ESM-1v scores (a sibling of tools/04's ESM1b). So CADD agreeing with SpliceAI or ESM1b is partly the same evidence counted twice — do not treat them as independent votes in a benchmark. At 2024 it is also the most recently released tool covered here, giving it the widest window in which a variant could already have been well-characterised."
+      "version": "CADD v1.7 (GRCh38), released 2024-01-05 — Schubach et al. 2024, Nucleic Acids Research 52(D1):D1143, PMID 38183205, doi 10.1093/nar/gkad989. CORRECTED 2026-08-15: this entry previously cited Rentzsch et al. 2021 (PMID 33618777) for v1.7, but that paper is CADD-Splice = v1.6; the v1.7 release notes open by describing what changed 'Since the CADD v1.6 release in 2021'. v1.7 added ESM-1v protein language model scores, a regulatory CNN over open-chromatin regions, and Zoonomia (241-mammal) conservation. The version is pinned in the API URL and stamped in the header of every online-scoring result; data/cadd_cftr.release.json records both, with the result files' SHA-256, and load_cadd() exposes the model release as the cadd_release column.",
+      "retrieval_date": "2026-12-07",
+      "license": "CADD: free for non-commercial use, commercial use licensed separately; cite Schubach et al. 2024",
+      "publishable": "no",
+      "note": "A CACHE, not a release: CADD ships no per-gene file, so tools/cadd_build.py asks CADD for exactly the ClinVar + CFTR2 variants (6,589 distinct GRCh38 variants; 6,523 scored: 5,420 SNVs via the API, 1,103 indels/MNVs via online scoring) and keeps one row per target whether scored or not, with cadd_route and skip_reason. The target list is the two benchmarks, so the extract drifts whenever ClinVar does, and coverage against either benchmark is near-total BY CONSTRUCTION -- it measures what CADD's pipeline declines, not how far a release reaches. Two failure modes return a plausible answer and are guarded: the range API silently truncates a request longer than 100 bases (HTTP 200, first ~100 positions), so the build never asks for more and asserts every position returned three alleles; and online scoring does not check an indel's REF against the genome, so predict/09 section 3 verifies every benchmark reference allele against data/cftr_region_grch38.fa. Online scoring returns nothing for alleles longer than 50 bp (57 here). The sha256/rows identify the extract predict/09's outputs were produced from; verify_data.py hashes only 'derived_extract' entries, so for this entry they are provenance rather than an enforced check. Do NOT republish the cache (CADD has separate academic/commercial terms): it stays in gitignored data/. NOT trained on clinical labels — the v1.7 release notes describe contrasting >14M human-lineage-derived variants (proxy-neutral) against a size-matched simulated set (proxy-deleterious) — so DIRECT ClinVar circularity is low. But CADD is a META-MODEL and this toolkit is inside it: the v1.7 feature table lists 'Masked SpliceAI' acceptor/donor gain/loss scores (the same masked flavour tools/07 builds), MMSplice features, and ESM-1v scores (a sibling of tools/04's ESM1b). So CADD agreeing with SpliceAI or ESM1b is partly the same evidence counted twice — do not treat them as independent votes in a benchmark. At 2024 it is also the most recently released tool covered here, giving it the widest window in which a variant could already have been well-characterised."
     },
     "cftr2_history": {
       "notebook": "benchmark/01",
@@ -197,6 +205,37 @@
       "publishable": "no",
       "publishable_note": "COULD ship (ClinVar is CC0) but deliberately does not: the long table is ~5 MB and the per-release cache another 5.5 MB, both rebuilt by running the notebook's own build cell. data/publishable/clinvar_cftr.tsv carries the current snapshot instead.",
       "note": "Dates when ClinVar's AGGREGATE classification first read pathogenic, NOT when a variant was discovered. 'Conflicting' is not counted as pathogenic. Keyed on #AlleleID because VariationID does not exist in releases before 2018-12; variation_id is carried from the newest release so the table joins to load_clinvar()."
+    },
+    "cftr2_alleles": {
+      "notebook": "benchmark/01",
+      "kind": "derived_extract",
+      "local_file": "data/cftr2_cftr_alleles.csv",
+      "sha256": "40c3f425aa8ab50c7174e4b85b79533e17a1784907888e1b3b49415bdd55deef",
+      "columns": ["legacy_name", "cdna_name", "allele_cdna", "allele_n", "n_alleles", "chrom", "pos", "ref", "alt", "cftr2_coord_note"],
+      "rows": 2173,
+      "built_by": "benchmark/01_cftr2.ipynb (build cell, alongside data/cftr2_cftr.csv)",
+      "raw_source": "data/CFTR2_30January2026.xlsx, sheets 'CFTR2 variants by legacy name' and 'Genomic coordinates' (external, not committed)",
+      "source": "https://cftr2.org variant-list history tab",
+      "version": "Same workbook and release date as cftr2_cftr (data/cftr2_cftr.release.json).",
+      "license": "CFTR2 Legal Terms & Conditions (cftr2.org/terms_of_use), §12: no portion of the Content may be republished or distributed, and derivative works are prohibited. Cite CFTR2.",
+      "publishable": "no",
+      "note": "CFTR2 at allele level: one row per name in a variant's cDNA field, so the 70 variants with a pipe-combined name contribute 2-3 rows each. 2,173 alleles of 2,092 variants; 1,972 with a GRCh38 coordinate. Read with toolkit.load_cftr2_alleles()."
+    },
+    "clinvar_cftr2_alignment": {
+      "notebook": "benchmark/02",
+      "kind": "derived_extract",
+      "local_file": "data/cftr2_cftr_clinvar_alignment.csv",
+      "sha256": "ebd2d5f909e53be10d0b383f418d902aacac05985063245f6b729fb9ba44e124",
+      "columns": ["legacy_name", "allele_cdna", "allele_id", "clinvar_cdna", "basis", "shared_clinvar_row", "why_not", "cftr2_class", "clinvar_sig", "review_status", "clinvar_release", "cftr2_release"],
+      "rows": 6791,
+      "companion_files": ["data/cftr2_cftr_first_call_order.csv"],
+      "built_by": "benchmark/02_clinvar_cftr2.ipynb, via benchmark/alignment.py",
+      "raw_source": "data/clinvar_cftr.tsv (ClinVar 2026-08) and data/cftr2_cftr_alleles.csv (CFTR2 30 January 2026)",
+      "source": "derived from the two extracts above; no new download",
+      "version": "Carries clinvar_release and cftr2_release as columns; the notebook asserts both before building.",
+      "license": "CFTR2 Legal Terms & Conditions (cftr2.org/terms_of_use), §12: no portion of the Content may be republished or distributed, and derivative works are prohibited. Cite CFTR2. The ClinVar columns alone are CC0, but each row pairs them with CFTR2 content.",
+      "publishable": "no",
+      "note": "Matched (CFTR2 allele, ClinVar row) pairs plus the unmatched rows of each side. Joined on GRCh38 coordinate; cDNA name corroborates and is the fallback for CFTR2 alleles without a coordinate. Both sources' labels are carried side by side and never merged. Read with toolkit.load_benchmark_alignment()."
     }
   }
 }
