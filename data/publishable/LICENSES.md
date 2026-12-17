@@ -27,9 +27,12 @@ re-identify participants.
 **Not included:** gnomAD's bundled SpliceAI annotation column is separately licensed
 CC BY-NC 4.0 and is not part of this extract — only frequency columns are published here.
 
-**Known gap:** this extract has no `gnomad_release` version-tracking column yet (added
-for every other tool in this toolkit, not yet backfilled for gnomAD) — the dataset
-version is `gnomAD v4.1.1 (gnomad_r4)` as recorded in `data_manifest.json`.
+**Version tracking:** `gnomad_cftr.release.json` ships beside the extract and
+`load_gnomad_all()` exposes it as the `gnomad_release` column. It records the dataset id
+requested (`gnomad_r4`) and the fetch time, not a release number: gnomAD's API reports no
+version for its own data, and `gnomad_r4` answers for v4.0, v4.1 and v4.1.1 alike. The
+`gnomAD v4.1.1` in `data_manifest.json` is what gnomAD documented as current at fetch
+time, not something the API confirmed.
 
 ---
 
@@ -78,13 +81,12 @@ use or distribution; attribution is requested, and you must not imply NCBI endor
 interpretations and supporting evidence." *Nucleic Acids Research* (2018). Data from
 NCBI ClinVar, National Library of Medicine.
 
-**This is a dated snapshot, not a live view.** ClinVar re-publishes
-`variant_summary.txt.gz` roughly weekly and the filename carries no version, so the
-shipped copy is pinned by its `clinvar_release` column and the `.release.json`
-sidecar (resolved from the source's HTTP `Last-Modified`). A reader who re-fetches
-will legitimately see different counts. To reproduce a specific past month instead,
-set `CLINVAR_RELEASE = "YYYY-MM"` in the notebook's fetch cell, which resolves to
-NCBI's monthly archive.
+**This is a dated snapshot, not a live view.** The shipped copy is NCBI's monthly
+archive release `2026-08` (`archive/variant_summary_2026-08.txt.gz`), the release the
+notebook's fetch cell is pinned to and the one `clinvar_history` ends on, so re-running
+the fetch reproduces it. The release is carried in the `clinvar_release` column and the
+`.release.json` sidecar. Setting `CLINVAR_RELEASE = "latest"` fetches the rolling weekly
+file instead, whose counts legitimately differ.
 
 ---
 

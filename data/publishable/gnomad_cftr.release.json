@@ -1,0 +1,10 @@
+{
+  "dataset_id": "gnomad_r4",
+  "resolved_version": "unresolved at fetch time (the API exposes no gnomAD version field; gnomad_r4 is a dataset family, not a release)",
+  "reference_genome": "GRCh38",
+  "gene_id": "ENSG00000001626",
+  "canonical_transcript": "ENST00000003084",
+  "api": "https://gnomad.broadinstitute.org/api",
+  "fetched_at_utc": "2026-12-06T13:47:26+00:00",
+  "row_count": 7577
+}
