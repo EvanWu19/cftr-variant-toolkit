@@ -120,6 +120,14 @@ annotated version.
 | 01 | [`01_cftr2.ipynb`](benchmark/01_cftr2.ipynb) | CFTR2 — disease-specific functional truth set | ⬇ build it |
 | 02 | [`02_clinvar_cftr2.ipynb`](benchmark/02_clinvar_cftr2.ipynb) | The two truth sets lined up — overlap, agreement, independence, and which made each call first | ⬇ needs 01's build |
 
+### `predict/` — every tool against both truth sets
+
+One notebook per tool, [`predict/01`–`09`](predict/README.md), mirroring `tools/01`–`09`. Each
+asks the same four questions of ClinVar and of CFTR2: coverage and agreement, the same
+restricted to labels made after the tool shipped, how much accuracy moved between the two, and
+what the tool says about the variants neither benchmark can call. They need the CFTR2 build
+from `benchmark/01` and each tool's own extract; CFTR2 appears in their outputs as counts only.
+
 ## Setup
 
 One script builds an isolated `.venv`, installs everything, registers a Jupyter kernel,
@@ -181,6 +189,8 @@ cftr-variant-toolkit/
 │                           them shadowing the packages of the same name when run
 │                           from tools/
 ├── benchmark/            ← 00–02, committed with outputs
+├── predict/              ← 01–09, committed with outputs
+│   └── crosscheck.py     ← the joins, metrics and hold-out shared by all nine
 └── data/                 ← gitignored except:
     ├── README.md         ← fetch/build guide
     └── publishable/      ← the 4 shareable extracts + LICENSES.md

@@ -44,12 +44,17 @@ plan/
 TODO.md
 
 # ── NOT YET AUDITED: kept locally, held back from GitHub ───────────────────
-# tools/01-09 and benchmark/00-01 have been through the audit pass; these have
-# not. They stay on disk and get re-published individually as each is audited.
+# tools/01-09, benchmark/00-02 and predict/01-09 are published; these are not.
+# They stay on disk and get re-published individually as each is audited.
 # Listed here as well as untracked so a future `git add -A` can't re-add them.
 tools/00_overview_and_setup.ipynb
 tools/10_decircularization_benchmark.ipynb
-predict/
+predict/13_cftr2_benchmark.ipynb
+predict/13_README.md
+# The private summary table and lookup portal: CFTR2 rows throughout.
+predict/summary_table.py
+predict/build_portal.py
+predict/portal/
 
 # internal working docs, never published (see also plan/ above)
 LAY_READER_REVIEW.md
