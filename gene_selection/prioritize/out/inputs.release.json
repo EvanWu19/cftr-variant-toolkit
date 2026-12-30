@@ -1,0 +1,89 @@
+{
+  "method_version": "1.0.0",
+  "inputs": {
+    "MANE.GRCh38.v1.5.summary.txt.gz": {
+      "url": "https://ftp.ncbi.nlm.nih.gov/refseq/MANE/MANE_human/current/MANE.GRCh38.v1.5.summary.txt.gz",
+      "last_modified": "",
+      "bytes": 1115288,
+      "sha256": "d10ace2720681a3b2e0eefd9da4f551274a6b4141ac9bfd6a2565dfb6e9ad55c"
+    },
+    "gene2pubmed.gz": {
+      "url": "https://ftp.ncbi.nlm.nih.gov/gene/DATA/gene2pubmed.gz",
+      "last_modified": "Wed, 30 Dec 2026 09:29:29 GMT",
+      "bytes": 296312371,
+      "sha256": "53e13765fe1fc759e3740866a2d4bc10d929cd9dbf0f6b1282be4d2ba229157b"
+    },
+    "mavedb_target_genes.json": {
+      "url": "https://api.mavedb.org/api/v1/target-genes",
+      "last_modified": "",
+      "bytes": 3721757,
+      "sha256": "6a59252fb863a526357411976a6167bd0afd9d2e01374fe17e82b74dfb5840d9"
+    },
+    "variant_summary.txt.gz": {
+      "url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/variant_summary.txt.gz",
+      "last_modified": "Mon, 28 Dec 2026 23:55:59 GMT",
+      "bytes": 460477176,
+      "sha256": "69756f2a5db943e6653b281ccc4ab70cd178e4628cd3b6404f65f36c4467bcdb"
+    }
+  },
+  "counts": {
+    "genes_eligible": 19299,
+    "clinvar": {
+      "grch38_rows": 4652451,
+      "alleles_assigned": 4643813,
+      "rows_unassigned": 6225,
+      "alleles_classified": 4388575
+    },
+    "pubmed": {
+      "human_links": 3378213,
+      "links_kept": 2521815,
+      "pmids_dropped_as_bulk": 1204
+    },
+    "clinvar_genes_not_in_mane": 5348,
+    "mavedb_genes_matched": 565
+  },
+  "parameters": {
+    "MAX_GENES_PER_PMID": 100,
+    "EXPERT_STATUS": [
+      "practice guideline",
+      "reviewed by expert panel"
+    ],
+    "AXES": {
+      "demand": [
+        "n_submissions",
+        "n_unresolved"
+      ],
+      "attention": [
+        "n_pubs"
+      ],
+      "readiness": [
+        "n_limiting_class"
+      ]
+    },
+    "WEIGHTS": {
+      "demand": 1.0,
+      "attention": 1.0,
+      "readiness": 1.0
+    },
+    "BATCHES": [
+      [
+        25,
+        "batch 1"
+      ],
+      [
+        100,
+        "batch 2"
+      ],
+      [
+        500,
+        "batch 3"
+      ],
+      [
+        2000,
+        "batch 4"
+      ]
+    ],
+    "EXPERT_TIER_MIN": 50
+  },
+  "fetched_on": "2026-12-30"
+}

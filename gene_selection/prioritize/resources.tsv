@@ -1,0 +1,16 @@
+# Dedicated per-gene variant databases: what CFTR2 is to CFTR.
+# Hand-maintained. NOT an input to the priority score -- it adds the dedicated_resource
+# column to the ranking, an entry in truth_sets, and feeds the pilot coverage rule.
+# terms_checked = yes only with checked_on and terms_source filled in; a row with "no" is
+# a candidate and has no effect anywhere. See docs/GENE_SELECTION.md, maintenance rule 9.
+# redistribution: allowed / forbidden / unknown.  archive: are past releases available
+# (needed to date each label for the hold-out)?
+symbol	resource	url	terms_checked	redistribution	archive	checked_on	terms_source	note
+CFTR	CFTR2	https://cftr2.org	yes	forbidden	yes	2026-08-11	cftr2.org terms of use, section 12 (as recorded in cftr-variant-toolkit data_manifest.json)	Terms forbid republishing any portion, including derived extracts; build locally. Every past release is served.
+BRCA1	BRCA Exchange (ENIGMA expert tier)	https://brcaexchange.org	yes	allowed	yes	2026-12-30	Cline et al. 2018, PLoS Genet, PMC6324924: data use policy	Stated policy: data can be freely queried, downloaded, reused and redistributed; all previous releases offered. Read the site's current policy before shipping an extract.
+BRCA2	BRCA Exchange (ENIGMA expert tier)	https://brcaexchange.org	yes	allowed	yes	2026-12-30	Cline et al. 2018, PLoS Genet, PMC6324924: data use policy	As BRCA1.
+TP53	NCI TP53 Database	https://tp53.cancer.gov	no	unknown	unknown			Candidate. Terms not yet read.
+MLH1	InSiGHT variant database	https://www.insight-group.org	no	unknown	unknown			Candidate. Terms not yet read.
+MSH2	InSiGHT variant database	https://www.insight-group.org	no	unknown	unknown			Candidate. Terms not yet read.
+MSH6	InSiGHT variant database	https://www.insight-group.org	no	unknown	unknown			Candidate. Terms not yet read.
+PMS2	InSiGHT variant database	https://www.insight-group.org	no	unknown	unknown			Candidate. Terms not yet read.

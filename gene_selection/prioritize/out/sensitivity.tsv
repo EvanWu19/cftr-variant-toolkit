@@ -1,0 +1,8 @@
+weighting	spearman_vs_published	top25_shared	top100_shared	top500_shared	CFTR_rank
+published (1:1:1)	1.0	25	100	500	4
+demand only	0.811	8	46	271	27
+attention only	0.7839	4	14	150	21
+readiness only	0.8753	10	52	288	19
+demand doubled (2:1:1)	0.9752	22	94	457	4
+readiness doubled (1:1:2)	0.9948	22	92	457	4
+no attention (1:0:1)	0.8698	9	54	303	16
